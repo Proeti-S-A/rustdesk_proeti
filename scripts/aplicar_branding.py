@@ -401,6 +401,21 @@ def workflows(arbol, version, revision):
     env = fb["env"]
     env["TAG_NAME"] = "${{ github.ref_name }}"
     env["UPLOAD_ARTIFACT"] = "true"
+    # Su metadata firmada de autoactualización (1.5): aquí no se publica, y el
+    # `inputs.*` del que sale no existe en un workflow lanzado por etiqueta.
+    env["PUBLISH_UPDATE_METADATA"] = "false"
+
+    # Desde la 1.5, generate-bridge espera a validate-update-metadata-keys (las
+    # claves de SU autoactualizador firmado, que no usamos y no se copia): sin
+    # quitarlo, GitHub rechaza el workflow entero y no llega a crear ningún job.
+    bridge_job = fb["jobs"]["generate-bridge"]
+    necesita = bridge_job.get("needs")
+    if necesita is not None:
+        necesita = [necesita] if isinstance(necesita, str) else necesita
+        resto = [n for n in necesita if n != "validate-update-metadata-keys"]
+        if resto:
+            raise NoEncaja(f"generate-bridge espera a jobs que no se copian: {resto}")
+        del bridge_job["needs"]
 
     compilar = {
         "name": f"{NOMBRE} — compilar (Linux arm64 + Windows x64)",
@@ -408,7 +423,7 @@ def workflows(arbol, version, revision):
         "permissions": {"contents": "write"},
         "env": env,
         "jobs": {
-            "generate-bridge": fb["jobs"]["generate-bridge"],
+            "generate-bridge": bridge_job,
             "build-rustdesk-linux": job,
             "build-for-windows-flutter": job_windows(fb),
         },
