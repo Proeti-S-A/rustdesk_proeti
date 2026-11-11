@@ -7,7 +7,7 @@ grabado de fábrica.
 
 Se mantiene al día solo: cada lunes se comprueba si RustDesk ha sacado versión
 y, si la hay, se le aplica la imagen y se compila el `.deb` para las Odroid
-(arm64).
+(arm64) y, desde la r5, el `.exe` y el `.msi` para PCs con Windows (x64).
 
 ## Qué cambia respecto a RustDesk
 
@@ -23,6 +23,7 @@ Todo está en [`scripts/aplicar_branding.py`](scripts/aplicar_branding.py):
 | Servidor `support.proetisa.com` y su clave pública por defecto | [`scripts/servidor.py`](scripts/servidor.py), al compilar |
 | La **ventana de conexión no sale**: la sesión se ve en la cabecera de la interfaz del equipo | `hide_cm` en `ipc.rs`; `chat_model.dart` y `server_model.dart` para que el chat y la llamada de voz no la vuelvan a sacar |
 | …**ni siquiera al arrancar** (r4): el servicio lanza el gestor de conexión **sin interfaz** (`--cm-no-ui`, solo Rust). El de Flutter enseñaba la ventana ~5 s al arrancar (sin compositor, la opacidad 0 no la esconde); la r3 intentó no enseñarla y el gestor no llegaba a arrancar: **no usar la r3** | `src/server/connection.rs` |
+| (r5) RustDesk 1.5 **quitó el modo `--cm-no-ui`**: lo devolvemos nosotros tal como estaba en la 1.4.9 (la rama en `core_main`, `start_cm_no_ui()` y que `is_cm()` lo reconozca, para que el gestor se cierre al reiniciar el servicio) | `src/core_main.rs`, `src/flutter.rs`, `src/common.rs` |
 | El gestor de conexión publica **quién está dentro** y el **chat** en `/run/proeti-asistencia/`, y manda al técnico lo que el equipo contesta | [`codigo/src/proeti_asistencia.rs`](codigo/src/proeti_asistencia.rs), llamado desde `ui_cm_interface.rs` |
 
 ### La sesión y el chat, en la interfaz del equipo (desde r2)
@@ -78,7 +79,7 @@ main (este repo)                         etiqueta proeti-1.4.9-r1
 ├─ codigo/ (módulos nuestros)            + .github/workflows/compilar.yml
 ├─ branding/
 ├─ REVISION                                (generado de SU flutter-build.yml,
-└─ .github/workflows/sincronizar.yml        solo Linux arm64)
+└─ .github/workflows/sincronizar.yml        Linux arm64 + Windows x64)
 ```
 
 1. **`sincronizar.yml`** (lunes 05:00 UTC, o a mano desde Actions) mira la
@@ -93,13 +94,31 @@ main (este repo)                         etiqueta proeti-1.4.9-r1
    la nuestra cambia sola. Compila en un runner arm64 nativo, dentro de un
    Ubuntu 18.04, igual que el paquete oficial. Por eso vale en toda la flota
    (focal, jammy y noble).
-4. El `.deb` (`rustdesk-<versión>-aarch64.deb`) queda en una **pre-release**
+4. El `.deb` (`rustdesk-<versión>-aarch64.deb`), el `.exe` y el `.msi`
+   (`rustdesk-<versión>-x86_64.*`) quedan en una **pre-release**
    con el nombre de la etiqueta.
 
 Para **cambiar la imagen** (otro color, otro logo), edita
 `aplicar_branding.py` o `branding/` y sube `REVISION` en uno. La siguiente
 sincronización lo recompila con la misma versión de RustDesk
 (`proeti-1.4.9-r2`).
+
+## Windows (desde r5)
+
+Para los PCs: los técnicos de PROETI, o un cliente que quiera la asistencia en
+su ordenador. Sale de la misma receta de RustDesk (`build-for-windows-flutter`,
+solo x64) y lleva el servidor `support.proetisa.com` y la imagen. Lo del kiosko
+**no**: en Windows la ventana de conexión sale como siempre (`hide_cm` y
+`--cm-no-ui` van con `cfg!(target_os = "linux")`), porque quien está delante
+del PC tiene que ver que alguien ha entrado.
+
+- `rustdesk-<versión>-x86_64.exe`: se puede ejecutar sin instalar, o instalar
+  desde el propio programa.
+- `rustdesk-<versión>-x86_64.msi`: para instalarlo en muchos PCs a la vez.
+- **Sin firmar.** Windows SmartScreen avisará («Windows protegió su PC») hasta
+  que PROETI tenga un certificado de firma de código. Los pasos de firma de
+  RustDesk se quitan (piden sus secrets).
+- No se compilan la ventana TopMost del modo privacidad ni arm64.
 
 ## Llevarlo a las máquinas: nunca automático
 

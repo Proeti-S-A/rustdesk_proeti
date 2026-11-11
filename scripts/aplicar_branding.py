@@ -128,8 +128,11 @@ def sesion_en_la_cabecera(arbol):
         r"value = if crate::hbbs_http::sync::is_pro\(\) \|\| crate::common::is_custom_client\(\)\s*"
         r"\{\s*Some\(hbb_common::password_security::hide_cm\(\)\.to_string\(\)\)\s*"
         r"\} else \{\s*None\s*\};",
-        r"\g<1>// PROETI Asistencia: la sesión se ve en la cabecera del equipo.\n"
-        r'\g<2>value = Some((Config::get_option("proeti-ver-recuadro") != "Y").to_string());',
+        r"\g<1>// PROETI Asistencia: la sesión se ve en la cabecera del equipo (solo en el\n"
+        r"\g<2>// kiosko, Linux; en Windows la ventana sale como siempre: quien está delante\n"
+        r"\g<2>// del PC tiene que ver que alguien ha entrado).\n"
+        r'\g<2>value = Some((cfg!(target_os = "linux")' "\n"
+        r'\g<2>    && Config::get_option("proeti-ver-recuadro") != "Y").to_string());',
         que="ventana de conexión oculta (hide_cm)",
     )
     # 7. Publicar quién está dentro. El módulo es nuestro (codigo/src/); aquí solo
@@ -191,15 +194,68 @@ def sesion_en_la_cabecera(arbol):
     #     escritorio: la misma lógica de conexiones (ConnectionManager, donde
     #     publica proeti_asistencia), solo Rust, sin Flutter ni ventana, y
     #     bastante menos memoria. Con `proeti-ver-recuadro = 'Y'`, el de siempre.
+    #
+    #     (r5) RustDesk 1.5 QUITÓ el modo `--cm-no-ui`: ya no está en core_main,
+    #     ni `start_cm_no_ui`, ni en `is_cm()`. Lo devolvemos nosotros, igual que
+    #     estaba en la 1.4.9 (la r4 probada en máquina):
+    #       a) core_main: `--cm-no-ui` arranca el gestor sin Flutter y no vuelve.
+    #       b) flutter.rs: `start_cm_no_ui()`, el `start_ipc` de siempre, pero en
+    #          el hilo principal (bloquea: es el proceso entero).
+    #       c) common.rs: `is_cm()` también para `--cm-no-ui`. Sin esto, al
+    #          reiniciar el servicio («Terminar asistencia») el gestor no se
+    #          enteraría de que el servidor se ha ido (`quit_cm`) y se quedaría
+    #          colgado, y el siguiente arrancaría otro.
+    #     La limpieza explícita de `--cm-no-ui` que tenía linux.rs ya no hace
+    #     falta: el gestor es hijo del servicio (mismo cgroup), systemd lo mata al
+    #     reiniciarlo, y `get_cm()` lo ve igual (busca «<exe> --cm» en cmdline).
+    sustituir(
+        arbol, "src/core_main.rs",
+        r'(\} else if args\[0\] == "--cm" \{\n(?:[ \t]*//[^\n]*\n)*[ \t]*crate::ui_interface::start_option_status_sync\(\);\n)'
+        r'([ \t]*)(\} else if args\[0\] == "--whiteboard" \{)',
+        r'\g<1>\g<2>} else if args[0] == "--cm-no-ui" {' "\n"
+        r"\g<2>    // PROETI Asistencia: el gestor de conexión sin interfaz (RustDesk 1.5 lo quitó).\n"
+        r'\g<2>    #[cfg(feature = "flutter")]' "\n"
+        r'\g<2>    #[cfg(not(any(target_os = "android", target_os = "ios")))]' "\n"
+        r"\g<2>    {\n"
+        r"\g<2>        crate::ui_interface::start_option_status_sync();\n"
+        r"\g<2>        crate::flutter::connection_manager::start_cm_no_ui();\n"
+        r"\g<2>    }\n"
+        r"\g<2>    return None;\n"
+        r"\g<2>\g<3>",
+        que="core_main: el modo --cm-no-ui",
+    )
+    sustituir(
+        arbol, "src/flutter.rs",
+        r"^([ \t]*)#\[inline\]\n[ \t]*pub fn cm_init\(\) \{$",
+        r"\1// PROETI Asistencia: el gestor de conexión sin interfaz (RustDesk 1.5 lo quitó).\n"
+        r'\1#[cfg(not(any(target_os = "android", target_os = "ios")))]' "\n"
+        r"\1pub fn start_cm_no_ui() {\n"
+        r"\1    use crate::ui_cm_interface::{start_ipc, ConnectionManager};\n"
+        r'\1    #[cfg(target_os = "linux")]' "\n"
+        r"\1    std::thread::spawn(crate::ipc::start_pa);\n"
+        r"\1    start_ipc(ConnectionManager {\n"
+        r"\1        ui_handler: FlutterHandler {},\n"
+        r"\1    });\n"
+        r"\1}\n\n"
+        r"\g<0>",
+        que="flutter.rs: start_cm_no_ui",
+    )
+    sustituir(
+        arbol, "src/common.rs",
+        r'(static ref IS_CM: bool = std::env::args\(\)\.nth\(1\) == Some\("--cm"\.to_owned\(\)\));',
+        r'\1 || std::env::args().nth(1) == Some("--cm-no-ui".to_owned());',
+        que="is_cm() también para --cm-no-ui",
+    )
     sustituir(
         arbol, "src/server/connection.rs",
-        r'^([ \t]*)let mut args = vec!\["--cm"\];$',
+        r'^([ \t]*)let args = vec!\["--cm"\];$',
         r"\1// PROETI Asistencia: el gestor de conexión sin interfaz (la sesión y el chat\n"
         r"\1// los enseña la cabecera del equipo). Con proeti-ver-recuadro = 'Y', el de siempre.\n"
-        r'\1let mut args = if Config::get_option("proeti-ver-recuadro") == "Y" {' "\n"
-        r'\1    vec!["--cm"]' "\n"
-        r"\1} else {" "\n"
+        r"\1// Solo en Linux: en Windows no hay kiosko y la ventana tiene que salir.\n"
+        r'\1let args = if cfg!(target_os = "linux") && Config::get_option("proeti-ver-recuadro") != "Y" {' "\n"
         r'\1    vec!["--cm-no-ui"]' "\n"
+        r"\1} else {" "\n"
+        r'\1    vec!["--cm"]' "\n"
         r"\1};",
         que="el gestor de conexión arranca sin interfaz",
     )
@@ -270,6 +326,58 @@ def _volcar(wf, f, cabecera):
     f.write_text(cabecera + texto, encoding="utf-8", newline="\n")
 
 
+def paso_servidor():
+    return {
+        "name": "Servidor de asistencia de PROETI",
+        "env": {
+            "PROETI_RENDEZVOUS_SERVER": "${{ secrets.PROETI_RENDEZVOUS_SERVER }}",
+            "PROETI_RS_PUB_KEY": "${{ secrets.PROETI_RS_PUB_KEY }}",
+        },
+        "run": "python3 proeti/servidor.py libs/hbb_common/src/config.rs\n",
+    }
+
+
+# Pasos del job de Windows de RustDesk que no van con nosotros: la firma de
+# código y las plantillas de cliente personalizado (piden SUS secrets; sin ellos
+# ya se saltan, pero así no queda nada a medias), la metadata firmada de su
+# autoactualizador, y la ventana TopMost del modo privacidad (sale de otro job
+# suyo, que no compilamos). Y sus pruebas de Rust: con nuestro disparador
+# (push de etiqueta) `!inputs.upload-artifact` sale verdadero y las correría,
+# recompilando todo en perfil de test (+30 min); el job de Linux no las lleva.
+_WIN_FUERA = ("sign", "template", "signed windows", "verify windows flutter version",
+              "topmostwindow", "run the rust tests")
+
+
+def job_windows(fb):
+    """El job de Windows x64 de RustDesk: el .exe portable/instalable y el .msi.
+
+    Para los PCs (técnicos de PROETI, o un cliente que quiera la asistencia en
+    su ordenador). Lleva nuestro servidor y la imagen, pero NO lo del kiosko:
+    la ventana de conexión sale como siempre (hide_cm y --cm-no-ui van con
+    cfg!(target_os = "linux")). Sale SIN FIRMAR: Windows SmartScreen avisará
+    al instalarlo hasta que PROETI tenga certificado de firma de código.
+    """
+    job = fb["jobs"].get("build-for-windows-flutter")
+    if not job:
+        raise NoEncaja("flutter-build.yml ya no tiene el job build-for-windows-flutter")
+    matriz = [j for j in job["strategy"]["matrix"]["job"] if j.get("arch") == "x86_64"]
+    if len(matriz) != 1:
+        raise NoEncaja(f"build-for-windows-flutter: {len(matriz)} entradas x86_64 en la matriz (se esperaba 1)")
+    job["strategy"]["matrix"]["job"] = matriz
+    job["needs"] = ["generate-bridge"]
+
+    pasos = [p for p in job["steps"]
+             if not any(f in p.get("name", "").lower() for f in _WIN_FUERA)]
+    nombres = [p.get("name") for p in pasos]
+    for imprescindible in ["Checkout source code", "Build rustdesk",
+                           "Build self-extracted executable", "Build msi", "Publish Release"]:
+        if imprescindible not in nombres:
+            raise NoEncaja(f"build-for-windows-flutter: no está el paso '{imprescindible}'")
+    pasos.insert(nombres.index("Checkout source code") + 1, paso_servidor())
+    job["steps"] = pasos
+    return job
+
+
 def workflows(arbol, version, revision):
     wfdir = arbol / ".github" / "workflows"
     fb = _cargar(wfdir / "flutter-build.yml")
@@ -286,14 +394,7 @@ def workflows(arbol, version, revision):
     i = next((n for n, p in enumerate(pasos) if p.get("name") == "Checkout source code"), None)
     if i is None:
         raise NoEncaja("build-rustdesk-linux: no está el paso 'Checkout source code'")
-    pasos.insert(i + 1, {
-        "name": "Servidor de asistencia de PROETI",
-        "env": {
-            "PROETI_RENDEZVOUS_SERVER": "${{ secrets.PROETI_RENDEZVOUS_SERVER }}",
-            "PROETI_RS_PUB_KEY": "${{ secrets.PROETI_RS_PUB_KEY }}",
-        },
-        "run": "python3 proeti/servidor.py libs/hbb_common/src/config.rs\n",
-    })
+    pasos.insert(i + 1, paso_servidor())
     # Arch Linux es solo x86_64: fuera.
     job["steps"] = [p for p in pasos if "archlinux" not in p.get("name", "").lower()]
 
@@ -302,13 +403,14 @@ def workflows(arbol, version, revision):
     env["UPLOAD_ARTIFACT"] = "true"
 
     compilar = {
-        "name": f"{NOMBRE} — compilar (arm64)",
+        "name": f"{NOMBRE} — compilar (Linux arm64 + Windows x64)",
         "on": {"push": {"tags": ["proeti-*"]}, "workflow_dispatch": {}},
         "permissions": {"contents": "write"},
         "env": env,
         "jobs": {
             "generate-bridge": fb["jobs"]["generate-bridge"],
             "build-rustdesk-linux": job,
+            "build-for-windows-flutter": job_windows(fb),
         },
     }
 
