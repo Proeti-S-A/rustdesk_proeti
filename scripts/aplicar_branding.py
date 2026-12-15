@@ -374,6 +374,21 @@ def job_windows(fb):
         if imprescindible not in nombres:
             raise NoEncaja(f"build-for-windows-flutter: no está el paso '{imprescindible}'")
     pasos.insert(nombres.index("Checkout source code") + 1, paso_servidor())
+    # La imagen de Windows de GitHub dejó de traer `unzip` (visto el 2026-12-15;
+    # el 11-11 aún lo traía). subosito/flutter-action descomprime Flutter con él
+    # y, sin él, el paso sale VERDE sin Flutter: el fallo aparece después, como
+    # «flutter: not recognized». Se instala antes, solo si falta.
+    nombres = [p.get("name") for p in pasos]
+    if "Install flutter" not in nombres:
+        raise NoEncaja("build-for-windows-flutter: no está el paso 'Install flutter'")
+    pasos.insert(nombres.index("Install flutter"), {
+        "name": "unzip para flutter-action (la imagen de Windows ya no lo trae)",
+        "shell": "pwsh",
+        "run": "if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {\n"
+               "  choco install unzip -y --no-progress\n"
+               "}\n"
+               "unzip -v | Select-Object -First 1\n",
+    })
     job["steps"] = pasos
     return job
 

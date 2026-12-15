@@ -119,6 +119,10 @@ del PC tiene que ver que alguien ha entrado.
   que PROETI tenga un certificado de firma de código. Los pasos de firma de
   RustDesk se quitan (piden sus secrets).
 - No se compilan la ventana TopMost del modo privacidad ni arm64.
+- (r6) La imagen de Windows de GitHub ya no trae `unzip`, y `flutter-action`
+  lo necesita: sin él, «Install flutter» sale en verde **sin Flutter** y el
+  job falla un paso después (`flutter: not recognized`). `compilar.yml` lo
+  instala antes con `choco`, solo si falta.
 
 ## Llevarlo a las máquinas: nunca automático
 
