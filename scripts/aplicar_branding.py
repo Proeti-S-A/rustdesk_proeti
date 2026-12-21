@@ -468,6 +468,363 @@ def workflows(arbol, version, revision):
     print("  ok  .github/workflows/compilar.yml (+ bridge.yml; el resto, fuera)")
 
 
+GRIS_CABECERA = "292522"  # cabecera del kiosko (proeti.css)
+GRIS_SECCION = "F2F2F2"   # secciones alternas (CLAUDE.md §11)
+
+
+def _en_bloque(arbol, ruta, inicio, fin, patron, nuevo, minimo, que):
+    """Como `sustituir`, pero solo entre las líneas que empiezan en `inicio` y `fin`."""
+    f = arbol / ruta
+    texto = f.read_text(encoding="utf-8")
+    a = texto.find(inicio)
+    b = texto.find(fin, a + 1)
+    if a < 0 or b < 0:
+        raise NoEncaja(f"{ruta}: no encuentro el bloque '{inicio[:40]}'")
+    bloque, n = re.subn(patron, nuevo, texto[a:b])
+    if n < minimo:
+        raise NoEncaja(f"{ruta}: '{que}' casa {n} veces (se esperaban al menos {minimo})")
+    f.write_text(texto[:a] + bloque + texto[b:], encoding="utf-8", newline="\n")
+    print(f"  ok  {ruta}: {que} ({n})")
+
+
+def estetica_proeti(arbol):
+    """La ventana con el aspecto del kiosko de las máquinas, SIN mover nada de sitio.
+
+    Letra Roboto (la misma del kiosko), esquinas rectas, cabecera gris
+    oscura con el filo naranja, avisos en negro con filo naranja en vez del
+    degradado rosa, y fuera lo que lleva a la web de RustDesk. La disposición
+    de la ventana es la de RustDesk tal cual.
+    """
+    common = "flutter/lib/common.dart"
+    # 1. Roboto en los dos temas. Los .ttf van en branding/flutter/assets/
+    #    (sacados de la Roboto del kiosko: assets/fonts/roboto-latin.woff2).
+    sustituir(arbol, common,
+              r"(useMaterial3: false,\n(\s*)brightness: Brightness\.(?:light|dark),)",
+              r"\1\n\2fontFamily: 'Roboto',", veces=2, que="letra Roboto")
+    sustituir(arbol, "flutter/pubspec.yaml",
+              r"^(  fonts:\n)(    - family: GestureIcons)",
+              "\\1    - family: Roboto\n      fonts:\n"
+              "        - asset: assets/Roboto-Regular.ttf\n"
+              "        - asset: assets/Roboto-Medium.ttf\n          weight: 500\n"
+              "        - asset: assets/Roboto-Bold.ttf\n          weight: 700\n\\2",
+              que="Roboto en el pubspec")
+    # 2. Colores: gris de sección corporativo y naranja como color primario
+    #    (foco de los campos, interruptores, selección), en vez del azul.
+    sustituir(arbol, common, r"static const Color grayBg = Color\(0xFFEFEFF2\);",
+              f"static const Color grayBg = Color(0xFF{GRIS_SECCION});", que="grayBg")
+    sustituir(arbol, common, r"primary: Colors\.blue,", "primary: accent,",
+              veces=2, que="color primario")
+    sustituir(arbol, common, r"Color\(0xFF18191E\)", f"Color(0xFF{NEGRO})",
+              veces=2, que="fondo del tema oscuro")
+    sustituir(arbol, common, r"return Color\(0xFF2C8CFF\);", "return MyTheme.accent;",
+              que="color de los avisos")
+    # 3. Esquinas rectas en TODO (tarjetas, botones, campos, menús, diálogos,
+    #    barra de la sesión remota). Los círculos de verdad (puntos de estado,
+    #    avatares: BoxShape.circle, CircleBorder) no pasan por aquí y se quedan.
+    #    La interfaz de móvil no se toca: no se compila para Windows ni Linux.
+    lib = arbol / "flutter/lib"
+    total = 0
+    for f in sorted(lib.rglob("*.dart")):
+        if "mobile" in f.relative_to(lib).parts:
+            continue
+        texto = f.read_text(encoding="utf-8")
+        nuevo, n = re.subn(r"\b(Border)?Radius\.circular\([^()]*\)", r"\1Radius.zero", texto)
+        nuevo, m = re.subn(r"\bStadiumBorder\(\)", "RoundedRectangleBorder()", nuevo)
+        if n + m:
+            f.write_text(nuevo, encoding="utf-8", newline="\n")
+            total += n + m
+    if total < 80:
+        raise NoEncaja(f"esquinas rectas: solo {total} (se esperaban al menos 80)")
+    print(f"  ok  flutter/lib: esquinas rectas ({total})")
+    # La ventana misma (su marco redondeado cuando no está maximizada).
+    sustituir(arbol, common, r": kFrame(?:ClipRRect)?BorderRadius,", ": 0,",
+              veces=2, que="ventana con esquinas rectas")
+    # Las tarjetas que no traen forma propia (Card sale con 4 px por defecto).
+    sustituir(arbol, common, r"\n(\s*)dialogTheme: DialogTheme\(",
+              r"\n\1cardTheme: const CardTheme(shape: RoundedRectangleBorder()),"
+              r"\n\1dialogTheme: DialogTheme(", veces=2, que="tarjetas rectas")
+    # 4. La cabecera: gris oscuro con el filo naranja de 3 px, en todas las ventanas.
+    tab = "flutter/lib/desktop/widgets/tabbar_widget.dart"
+    sustituir(arbol, tab, r"child: _buildBar\(\),",
+              f"child: Container(decoration: BoxDecoration(color: Color(0xFF{GRIS_CABECERA}), "
+              "border: Border(bottom: BorderSide(color: MyTheme.accent, width: 3))), "
+              "child: _buildBar()),", que="cabecera gris con filo naranja")
+    claro = ("TabbarTheme(\n"
+             "      selectedTabIconColor: MyTheme.accent,\n"
+             "      unSelectedTabIconColor: Color(0xFFBDBDBD),\n"
+             "      selectedTextColor: Colors.white,\n"
+             "      unSelectedTextColor: Color(0xFFBDBDBD),\n"
+             "      selectedIconColor: Colors.white,\n"
+             "      unSelectedIconColor: Color(0xFFD6D6D6),\n"
+             f"      dividerColor: Color(0xFF{NEGRO_2}),\n"
+             "      hoverColor: Colors.white12,\n"
+             "      closeHoverColor: Colors.white24,\n"
+             "      selectedTabBackgroundColor: Colors.white12);")
+    sustituir(arbol, tab, r"static const light = TabbarTheme\([^;]*\);",
+              "static const light = " + claro, que="colores de la cabecera (tema claro)")
+    sustituir(arbol, tab, r"static const dark = TabbarTheme\([^;]*\);",
+              "static const dark = " + claro, que="colores de la cabecera (tema oscuro)")
+    sustituir(arbol, tab, r'const Text\(\s*"RustDesk",\s*style: TextStyle\(fontSize: 13\),\s*\)',
+              f'Text("{NOMBRE}", style: TextStyle(fontSize: 13, color: Colors.white))',
+              que="título de la cabecera")
+    # 5. La ventana principal: los avisos en negro con filo naranja, y la barra
+    #    naranja del ID y la contraseña a 3 px (el filo del kiosko).
+    home = "flutter/lib/desktop/pages/desktop_home_page.dart"
+    sustituir(arbol, home,
+              r"decoration: BoxDecoration\(\s*gradient: LinearGradient\(\s*begin: Alignment\.centerLeft,"
+              r"\s*end: Alignment\.centerRight,\s*colors: \[\s*Color\.fromARGB\(255, 226, 66, 188\),"
+              r"\s*Color\.fromARGB\(255, 244, 114, 124\),\s*\],\s*\)\),",
+              f"decoration: BoxDecoration(color: Color(0xFF{GRIS_CABECERA}), "
+              "border: Border(left: BorderSide(color: MyTheme.accent, width: 4))),",
+              que="avisos en gris oscuro con filo naranja")
+    sustituir(arbol, home, r"(textSize: 20,\s*)radius: 10,", r"\1radius: 0,",
+              que="botón de los avisos")
+    sustituir(arbol, home,
+              r"width: 2,(\s*(?:height: 52,\s*)?)decoration: (const )?BoxDecoration\(color: MyTheme\.accent\)",
+              r"width: 3,\1decoration: \2BoxDecoration(color: MyTheme.accent)",
+              veces=2, que="barra naranja del ID y la contraseña")
+    # 5b. Ventana OSCURA por defecto (se puede cambiar en Ajustes), con los
+    #     grises cálidos del kiosko en vez de los azulados de RustDesk.
+    sustituir(arbol, common,
+              r"(case \"dark\":\s*return ThemeMode\.dark;\s*)default:\s*return ThemeMode\.system;",
+              r'\1case "system":\n        return ThemeMode.system;\n      default:\n        return ThemeMode.dark;',
+              que="tema oscuro por defecto")
+    sustituir(arbol, common, r"Color\(0xFF24252B\)", f"Color(0xFF{GRIS_CABECERA})",
+              veces=5, que="grises del kiosko en el tema oscuro")
+    sustituir(arbol, common, r"Color\.fromARGB\(255, 45, 46, 53\)", f"Color(0xFF{NEGRO_2})",
+              que="color al pasar el ratón")
+    # 5c. El panel izquierdo como el menú del kiosko: negro con filo naranja,
+    #     el ID y la contraseña grandes (es lo que se dicta por teléfono).
+    sustituir(arbol, home,
+              r"width: isIncomingOnly \? 280\.0 : 200\.0,\s*color: Theme\.of\(context\)\.colorScheme\.background,",
+              f"width: isIncomingOnly ? 280.0 : 320.0,\n        decoration: BoxDecoration(color: Color(0xFF{NEGRO}), "
+              "border: Border(right: BorderSide(color: MyTheme.accent, width: 3))),",
+              que="panel izquierdo negro con filo naranja")
+    sustituir(arbol, home,
+              r'(translate\("Your Desktop"\),\s*style: Theme\.of\(context\)\.textTheme\.titleLarge),',
+              r"\1?.copyWith(fontWeight: FontWeight.bold),", que="«Tu escritorio» en negrita")
+    sustituir(arbol, home, r"style: TextStyle\(\s*fontSize: 22,\s*\),",
+              "style: TextStyle(fontSize: 24, fontWeight: FontWeight.w500),", que="ID más grande")
+    sustituir(arbol, home, r"style: TextStyle\(fontSize: 15\),",
+              "style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500),",
+              que="contraseña más grande")
+    sustituir(arbol, home,
+              r"CircleAvatar\(\s*radius: 15,\s*backgroundColor: hover\.value\s*\?[^:]*:\s*Theme\.of\(context\)\.colorScheme\.background,",
+              "Container(\n            width: 30,\n            height: 30,\n"
+              "            color: hover.value ? Colors.white12 : Colors.transparent,",
+              que="botón de ajustes cuadrado")
+    sustituir(arbol, home, r": Color\(0xFFDDDDDD\),", ": Colors.white54,", veces=2,
+              que="iconos de la contraseña")
+    # 5d. Las tarjetas de los equipos: color, icono y etiqueta según lo que hay al
+    #     otro lado (iconos del menú del kiosko, versión oscura), y el NOMBRE
+    #     PROPIO que le pone el técnico en grande, con el ID debajo. De momento el
+    #     tipo sale de ese nombre (es como los nombra PROETI: «Avita HR Cuenca»,
+    #     «Inv Payaruelo EM», «Flexión 1 HR Proeti»). Cuando la máquina mande su
+    #     tipo (pendiente), eso irá delante.
+    sustituir(arbol, common, r"\nWidget getPlatformImage\(String platform, \{double size = 50\}\) \{",
+              r"""
+// PROETI: qué equipo hay al otro lado (ver aplicar_branding.py, paso 5d).
+String proetiTipo(String platform, String alias, String hostname) {
+  if (platform == kPeerPlatformWindows || platform == kPeerPlatformMacOS) {
+    return 'pc';
+  }
+  if (platform != kPeerPlatformLinux) return '';
+  final nombre = (alias.isNotEmpty ? alias : hostname).toUpperCase();
+  final palabras = nombre.split(RegExp(r'[^A-Z0-9]+'));
+  bool empieza(String p) => palabras.any((w) => w.startsWith(p));
+  bool es(String p) => palabras.contains(p);
+  if (empieza('FLEX')) return 'flexion';
+  if (empieza('HR')) return 'hidraulica';
+  if (es('EM') || es('ME') || empieza('ELECTRO') || es('CBR') || empieza('MARSHALL')) {
+    return 'electromecanica';
+  }
+  return 'maquina';
+}
+
+Widget proetiIcono(String platform, String alias, String hostname,
+    {double size = 50}) {
+  final t = proetiTipo(platform, alias, hostname);
+  if (t.isEmpty) return getPlatformImage(platform, size: size);
+  final icono =
+      SvgPicture.asset('assets/proeti_$t.svg', height: size, width: size);
+  if (t != 'pc') return icono;
+  // El PC lleva en la esquina el símbolo de su sistema (el de RustDesk).
+  return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(children: [
+        icono,
+        Positioned(
+            right: 0,
+            bottom: 0,
+            child: getPlatformImage(platform, size: size * 0.38)),
+      ]));
+}
+
+Color proetiFondo(String platform, String alias, String hostname, String id) {
+  const fondos = {
+    'hidraulica': 0xFF2A6496,
+    'electromecanica': 0xFFB84A18,
+    'flexion': 0xFF2E7D6B,
+    'maquina': 0xFF5E5755,
+    'pc': 0xFF455A64,
+  };
+  final c = fondos[proetiTipo(platform, alias, hostname)];
+  return c != null ? Color(c) : str2color('$id$platform', 0x7f);
+}
+
+Widget proetiEtiqueta(String platform, String alias, String hostname) {
+  const textos = {
+    'hidraulica': 'HIDRÁULICA',
+    'electromecanica': 'ELECTROMECÁNICA',
+    'flexion': 'MARCO DE FLEXIÓN',
+    'maquina': 'MÁQUINA PROETI',
+    'pc': 'PC DE CLIENTE',
+  };
+  return Align(
+      alignment: Alignment.centerLeft,
+      child: Text(textos[proetiTipo(platform, alias, hostname)] ?? '',
+          style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1,
+              color: Colors.white)));
+}
+
+Widget getPlatformImage(String platform, {double size = 50}) {""",
+              que="tipo de equipo, color, icono y etiqueta")
+    pc = "flutter/lib/common/widgets/peer_card.dart"
+    datos = "peer.platform, peer.alias, peer.hostname"
+    sustituir(arbol, pc, r"getPlatformImage\(peer\.platform, size: isPortrait \? 38 : 30\)",
+              f"proetiIcono({datos}, size: isPortrait ? 38 : 30)", que="icono en la lista")
+    sustituir(arbol, pc, r"color: str2color\('\$\{peer\.id\}\$\{peer\.platform\}', 0x7f\),",
+              f"color: proetiFondo({datos}, peer.id),", veces=2, que="color de cada tipo")
+    sustituir(arbol, pc,
+              r"Container\(\s*padding: const EdgeInsets\.all\(6\),\s*child:\s*getPlatformImage\(peer\.platform, size: 60\),\s*\),",
+              f"proetiEtiqueta({datos}),\n                              Container(\n"
+              "                                padding: const EdgeInsets.all(4),\n"
+              f"                                child: proetiIcono({datos}, size: 52 * proetiEscala()),\n"
+              "                              ),", que="etiqueta e icono de la tarjeta")
+    sustituir(arbol, pc,
+              r"Expanded\(\s*child: Text\(\s*peer\.alias\.isEmpty \? formatID\(peer\.id\) : peer\.alias,\s*"
+              r"overflow: TextOverflow\.ellipsis,\s*style: Theme\.of\(context\)\.textTheme\.titleSmall,\s*\)\),\s*"
+              r"\]\)\.paddingSymmetric\(vertical: 8\)\),",
+              "Expanded(\n                            child: Column(\n"
+              "                          crossAxisAlignment: CrossAxisAlignment.start,\n"
+              "                          mainAxisSize: MainAxisSize.min,\n"
+              "                          children: [\n"
+              "                            Text(peer.alias.isEmpty ? 'Sin nombre' : peer.alias,\n"
+              "                                maxLines: 1,\n"
+              "                                overflow: TextOverflow.ellipsis,\n"
+              "                                style: TextStyle(fontSize: 15 + 2.0 * proetiTamano.value, fontWeight: FontWeight.w500, "
+              "color: peer.alias.isEmpty ? Colors.white54 : Colors.white)),\n"
+              "                              Text('ID ${formatID(peer.id)}',\n"
+              "                                  maxLines: 1,\n"
+              "                                  overflow: TextOverflow.ellipsis,\n"
+              "                                  style: TextStyle(fontSize: 12 + proetiTamano.value.toDouble(), color: Colors.white70)),\n"
+              "                          ],\n"
+              "                        )),\n"
+              "                      ]).paddingSymmetric(vertical: 6)),",
+              que="nombre propio en grande y el ID debajo")
+    sustituir(arbol, pc, r"top: 4,\s*left: 12,\s*child: Icon\(Icons\.key, size: 12",
+              "top: 6,\n            right: 30,\n            child: Icon(Icons.key, size: 12",
+              que="la llave, fuera de la etiqueta")
+    # 5e. Tamaño de las tarjetas: pequeña, mediana (por defecto) o grande, con un
+    #     botón junto a «Cambiar vista». Caben por fila las que quepan en el ancho.
+    sustituir(arbol, pc, r"(final peerCardUiType = PeerUiType\.grid\.obs;\n)",
+              r"""\1
+// PROETI: tamaño de las tarjetas (0 pequeña, 1 mediana, 2 grande).
+final proetiTamano = (int.tryParse(
+            bind.getLocalFlutterOption(k: 'proeti-tamano-tarjeta')) ??
+        1)
+    .clamp(0, 2)
+    .toInt()
+    .obs;
+double proetiAnchoTarjeta() => const [220.0, 270.0, 330.0][proetiTamano.value];
+double proetiAltoTarjeta() => const [156.0, 186.0, 222.0][proetiTamano.value];
+double proetiEscala() => const [1.0, 1.2, 1.45][proetiTamano.value];
+Future<void> proetiCambiaTamano() async {
+  proetiTamano.value = (proetiTamano.value + 1) % 3;
+  await bind.setLocalFlutterOption(
+      k: 'proeti-tamano-tarjeta', v: '${proetiTamano.value}');
+}
+""", que="tamaño de las tarjetas")
+    sustituir(arbol, "flutter/lib/common/widgets/peers_view.dart",
+              r"width: 220, height: 140, child: visibilityChild",
+              "width: proetiAnchoTarjeta(), height: proetiAltoTarjeta(), child: visibilityChild",
+              que="tarjeta del tamaño elegido")
+    sustituir(arbol, "flutter/lib/common/widgets/peer_tab_page.dart",
+              r"\n(\s*)_createPeerViewTypeSwitch\(context\),",
+              r"""
+\1_hoverAction(
+\1    context: context,
+\1    toolTip: 'Tamaño de las tarjetas',
+\1    onTap: () => proetiCambiaTamano(),
+\1    child: Obx(() => Icon(
+\1        const [
+\1          Icons.photo_size_select_small,
+\1          Icons.photo_size_select_large,
+\1          Icons.photo_size_select_actual
+\1        ][proetiTamano.value],
+\1        size: 18))),
+\1_createPeerViewTypeSwitch(context),""", que="botón del tamaño de las tarjetas")
+    # 5f. «Conectar a otro equipo» pasa al panel izquierdo (más ancho, 320 px) y la
+    #     derecha queda entera para las tarjetas. Es la MISMA ConnectionPage dos
+    #     veces: una solo con la casilla del ID y otra solo con las tarjetas.
+    con = "flutter/lib/desktop/pages/connection_page.dart"
+    sustituir(arbol, con, r"const ConnectionPage\(\{Key\? key\}\) : super\(key: key\);",
+              "const ConnectionPage(\n      {Key? key, this.proetiSoloCampo = false, this.proetiSinCampo = false})\n"
+              "      : super(key: key);\n  final bool proetiSoloCampo;\n  final bool proetiSinCampo;",
+              que="página de conexión partida en dos")
+    sustituir(arbol, con,
+              r"(Widget build\(BuildContext context\) \{\n\s*final isOutgoingOnly = bind\.isOutgoingOnly\(\);\n)",
+              r"\1    if (widget.proetiSoloCampo) {\n"
+              r"      return _buildRemoteIDTextField(context).marginOnly(left: 12, right: 12, top: 8);\n"
+              r"    }\n", que="solo la casilla de conectar")
+    sustituir(arbol, con,
+              r"Row\(\s*children: \[\s*Flexible\(child: _buildRemoteIDTextField\(context\)\),\s*\],\s*\)\.marginOnly\(top: 22\),\s*"
+              r"SizedBox\(height: 12\),\s*Divider\(\)\.paddingOnly\(right: 12\),",
+              "if (!widget.proetiSinCampo) ...[\n              Row(\n                children: [\n"
+              "                  Flexible(child: _buildRemoteIDTextField(context)),\n                ],\n"
+              "              ).marginOnly(top: 22),\n              SizedBox(height: 12),\n"
+              "              Divider().paddingOnly(right: 12),\n            ],\n"
+              "            if (widget.proetiSinCampo) SizedBox(height: 16),",
+              que="a la derecha, solo las tarjetas")
+    sustituir(arbol, con, r"width: 320 \+ 20 \* 2,",
+              "width: widget.proetiSoloCampo ? null : 320 + 20 * 2,", que="casilla al ancho del panel")
+    sustituir(arbol, home, r"(if \(!isOutgoingOnly\) buildPasswordBoard\(context\),\n)",
+              r"\1      if (!isIncomingOnly) ConnectionPage(proetiSoloCampo: true),\n",
+              que="conectar, en el panel izquierdo")
+    sustituir(arbol, home, r"child: ConnectionPage\(\),",
+              "child: ConnectionPage(proetiSinCampo: true),", que="derecha sin la casilla")
+    # 6. Nada que lleve a RustDesk: el aviso de «versión nueva» (las versiones
+    #    de PROETI Asistencia salen de nuestro repositorio) y los enlaces de
+    #    «Acerca de». El copyright de RustDesk SE QUEDA: lo exige su AGPL-3.0,
+    #    igual que decir dónde está nuestro código.
+    sustituir(arbol, home, r"if \(!bind\.isCustomClient\(\) &&\n(\s*)updateUrl\.isNotEmpty &&",
+              r"if (false &&\n\1updateUrl.isNotEmpty &&", que="sin aviso de versión de RustDesk")
+    ajustes = "flutter/lib/desktop/pages/desktop_setting_page.dart"
+    sustituir(arbol, ajustes, r"title: translate\('About RustDesk'\)",
+              "title: translate('About RustDesk').replaceAll('RustDesk', bind.mainGetAppNameSync())",
+              que="título de Acerca de")
+    sustituir(arbol, ajustes,
+              r"InkWell\(\s*onTap: \(\) \{\s*launchUrlString\('https://rustdesk\.com/privacy\.html'\);"
+              r"\s*\},\s*child: Text\(\s*translate\('Privacy Statement'\),\s*style: linkStyle,"
+              r"\s*\)\.marginSymmetric\(vertical: 4\.0\)\),\s*",
+              "", que="sin la política de privacidad de RustDesk")
+    sustituir(arbol, ajustes, r"launchUrlString\('https://rustdesk\.com'\);",
+              "launchUrlString('https://proetisa.com');", que="web de PROETI")
+    sustituir(arbol, ajustes, r"decoration: const BoxDecoration\(color: Color\(0xFF2c8cff\)\),",
+              f"decoration: const BoxDecoration(color: Color(0xFF{NEGRO}), "
+              "border: Border(left: BorderSide(color: MyTheme.accent, width: 4))),",
+              que="recuadro del copyright en negro")
+    sustituir(arbol, ajustes,
+              r"('Copyright © \$\{DateTime\.now\(\)\.toString\(\)\.substring\(0, 4\)\} Purslane Tech Pte\. Ltd\.\\n\$license')",
+              f"'{NOMBRE} · PROETI, S.A.\\\\nBasado en RustDesk (AGPL-3.0). Código fuente: "
+              "https://github.com/Proeti-S-A/rustdesk_proeti\\\\n\\\\n' + \\1",
+              que="quién hace PROETI Asistencia y dónde está su código")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("arbol")
@@ -480,6 +837,7 @@ def main():
     try:
         cambios_de_codigo(arbol)
         sesion_en_la_cabecera(arbol)
+        estetica_proeti(arbol)
         imagenes(arbol)
         workflows(arbol, a.version, a.revision)
     except NoEncaja as e:
