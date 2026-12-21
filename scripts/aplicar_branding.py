@@ -275,8 +275,7 @@ def svg_con_png(png):
 def imagenes(arbol):
     origen = RAIZ / "branding"
     for f in sorted(origen.rglob("*")):
-        # icono.svg es la FUENTE de los png/ico (se redibuja ahí), no va al árbol.
-        if f.is_file() and f.name != "icono.svg":
+        if f.is_file():
             destino = arbol / f.relative_to(origen)
             if not destino.parent.is_dir():
                 raise NoEncaja(f"no existe la carpeta de destino {destino.parent.relative_to(arbol)}")
