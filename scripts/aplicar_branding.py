@@ -274,6 +274,11 @@ def svg_con_png(png):
 
 def imagenes(arbol):
     origen = RAIZ / "branding"
+    # El icono del programa INSTALADO en Windows es el del runner de Flutter, no
+    # res/icon.ico (ese es el del instalador portátil). En la r7 se cambió uno y no
+    # el otro: el instalador salía con los cascos y el programa con el icono viejo.
+    if (origen / "flutter/windows/runner/resources/app_icon.ico").read_bytes() != (origen / "res/icon.ico").read_bytes():
+        raise NoEncaja("branding: app_icon.ico (programa instalado) y res/icon.ico (instalador) son distintos")
     for f in sorted(origen.rglob("*")):
         if f.is_file():
             destino = arbol / f.relative_to(origen)
