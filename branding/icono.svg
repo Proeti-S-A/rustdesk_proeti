@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Marca PROETI, familia de Etiquetas y Procedimientos. PROETI Asistencia: los cascos con micrófono del técnico. -->
+  <rect width="64" height="64" rx="3" fill="#292522"/>
+  <!-- La diadema -->
+  <path d="M10 28 V25 A17 17 0 0 1 44 25 V28" fill="none" stroke="#ffffff" stroke-width="4.4"/>
+  <!-- Los auriculares -->
+  <g fill="#ffffff">
+    <rect x="5.5" y="24" width="10.5" height="16" rx="4"/>
+    <rect x="38" y="24" width="10.5" height="16" rx="4"/>
+  </g>
+  <!-- El micrófono -->
+  <path d="M10.5 39 V43 Q10.5 48 16 48 H19" fill="none" stroke="#ffffff" stroke-width="3"/>
+  <rect x="18" y="45" width="8" height="6" rx="3" fill="#ffffff"/>
+  <!-- El tic del logotipo, con un filo del color del fondo que lo despega del dibujo -->
+  <path d="M29 47 L36 54 L52 38" stroke="#292522" stroke-width="12" fill="none" stroke-linecap="square"/>
+  <path d="M29 47 L36 54 L52 38" stroke="#d05d27" stroke-width="7" fill="none" stroke-linecap="square"/>
+</svg>
