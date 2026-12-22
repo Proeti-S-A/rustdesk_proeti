@@ -825,6 +825,41 @@ Future<void> proetiCambiaTamano() async {
               que="quién hace PROETI Asistencia y dónde está su código")
 
 
+def msi_sustituye_exe(arbol):
+    """r10: el .msi sustituye él mismo una instalación hecha con el .exe.
+
+    RustDesk se niega a instalar el .msi si encuentra una instalación hecha con
+    el .exe, y además el aviso (UI_AnotherAppDialog) viene sin botones, así que
+    Windows Installer da el error 2866 y un 1603 sin explicar nada. Aquí el .msi
+    la quita: después de que él mismo pare y borre el servicio y cierre los
+    procesos, y antes de copiar, borra la clave de desinstalación de la versión
+    .exe, sus accesos directos y la carpeta (solo si dentro hay RustDesk.exe).
+    No se llama al desinstalador de la versión .exe: se cierra a sí mismo y deja
+    un guion borrando la carpeta en segundo plano, a la vez que el .msi copia.
+    La configuración del usuario (ID, equipos, servidor) no se toca."""
+    wxs = "res/msi/Package/Package.wxs"
+    cond = 'NOT Installed AND (APP_WINDOWS_INSTALLER=&quot;#0&quot; OR APP_WINDOWS_INSTALLER32=&quot;#0&quot;)'
+    sustituir(arbol, wxs, r'^\s*<Show Dialog="UI_AnotherAppDialog"[^\n]*\n', "",
+              que="sin el aviso vacío de «otra instalación»")
+    orden = ('"[System64Folder]cmd.exe" /d /c ""[System64Folder]reg.exe" delete '
+             '"HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\$(var.Product)" /f'
+             ' &amp; del /f /q "[DesktopFolder]$(var.Product).lnk"'
+             ' &amp; del /f /q "[StartupFolder]$(var.Product) Tray.lnk"'
+             ' &amp; if exist "[ProgramMenuFolder]$(var.Product)\\*" rd /s /q "[ProgramMenuFolder]$(var.Product)"'
+             ' &amp; "[System64Folder]taskkill.exe" /F /IM $(var.Product).exe'
+             ' &amp; "[System64Folder]taskkill.exe" /F /IM RuntimeBroker_rustdesk.exe'
+             ' &amp; "[System64Folder]PING.EXE" -n 3 127.0.0.1'
+             ' &amp; if exist "[INSTALLFOLDER_INNER]$(var.Product).exe" rd /s /q "[INSTALLFOLDER_INNER]."'
+             ' &amp; exit /b 0"')
+    accion = ("\t\t<CustomAction Id=\"ProetiQuitaInstalacionExe\" Directory=\"System64Folder\" "
+              "ExeCommand='" + orden + "' Execute=\"deferred\" Impersonate=\"no\" Return=\"ignore\" />\n")
+    sustituir(arbol, wxs, r'^\s*<CustomAction Id="BlockSelfInstalledApp"[^\n]*\n',
+              lambda m: accion, que="acción que quita la instalación .exe")
+    sustituir(arbol, wxs, r'^(\s*)<Custom Action="BlockSelfInstalledApp"[^\n]*\n',
+              lambda m: m.group(1) + '<Custom Action="ProetiQuitaInstalacionExe" After="RemoveFiles" Condition="' + cond + '" />\n',
+              que="se ejecuta antes de copiar, en vez de bloquear")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("arbol")
@@ -838,6 +873,7 @@ def main():
         cambios_de_codigo(arbol)
         sesion_en_la_cabecera(arbol)
         estetica_proeti(arbol)
+        msi_sustituye_exe(arbol)
         imagenes(arbol)
         workflows(arbol, a.version, a.revision)
     except NoEncaja as e:
